@@ -1,5 +1,6 @@
 #include "file.hpp"
 #include <cerrno>
+#include <cstdlib>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -19,6 +20,13 @@ file::file(const std::filesystem::path& path, int flags) {
         ::close(fd);
         throw io_error("invalid file", EINVAL);
     }
+}
+file file::temporary(std::string& path_template) {
+    file result;
+    result.fd = ::mkostemp(path_template.data(), O_CLOEXEC);
+    if (result.fd < 0)
+        fail("mkostemp");
+    return result;
 }
 file::~file() {
     if (fd >= 0)

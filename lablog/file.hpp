@@ -8,6 +8,7 @@ class file {
 
   public:
     file() = default;
+    static file temporary(std::string& path_template);
     file(const std::filesystem::path&, int flags);
     file(const file&) = delete;
     file& operator=(const file&) = delete;

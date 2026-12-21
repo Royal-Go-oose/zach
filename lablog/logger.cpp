@@ -121,10 +121,15 @@ struct logger::storage {
     }
     void checkpoint() {
         check();
-        const auto tmp = dir / "summary.tmp";
-        if (::unlink(tmp.c_str()) < 0 && errno != ENOENT)
-            throw io_error("unlink temporary file", errno);
-        file next(tmp, O_CREAT | O_EXCL | O_RDWR);
+        std::string tmp = (dir / "summary.tmp.XXXXXX").string();
+        auto next = file::temporary(tmp);
+        struct cleanup {
+            std::string& path;
+            ~cleanup() {
+                if (!path.empty())
+                    ::unlink(path.c_str());
+            }
+        } remove_unpublished{tmp};
         std::map<label_t, location> next_index;
         next.write(0, disk::header);
         std::uint64_t off = disk::header.size();
@@ -138,6 +143,7 @@ struct logger::storage {
         next.sync();
         mark(phase::summary_synced);
         disk::rename_file(tmp, dir / "summary.bin");
+        tmp.clear();
         try {
             directory.sync();
             summary = std::move(next);

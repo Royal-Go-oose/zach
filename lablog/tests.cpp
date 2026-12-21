@@ -415,3 +415,30 @@ TEST(oracle_map) {
         compare(logger(d.path));
     }
 }
+
+TEST(summary_temp_ownership) {
+    temp_dir d;
+    save(d.path / "summary.tmp", "unrelated");
+    logger log(d.path);
+    log.record("a", {1});
+    log.compact();
+    CHECK(load(d.path / "summary.tmp") == "unrelated");
+    CHECK(log.read("a") == value_t{1});
+}
+TEST(forged_lengths) {
+    temp_dir d;
+    auto path = d.path / "journal.bin";
+    for (auto raw : {bytes("ff ff ff ff 00 00 00 00"), bytes("01 00 00 00 00 00 00 00")}) {
+        save(path, header_bytes + sample + raw);
+        logger l(d.path);
+        CHECK(l.recovery().problem == recovery_report::issue::bad_record);
+        CHECK(l.read("t1") == value_t{42});
+    }
+    auto r = sample;
+    for (int i = 15; i <= 18; ++i)
+        r[i] = char(255);
+    auto checksum = fletcher32(std::string_view(r).substr(8, 15));
+    for (unsigned i = 0; i < 4; ++i)
+        r[4 + i] = char(checksum >> (8 * i));
+    THROWS(corrupt_error, disk::decode(r, 16));
+}
