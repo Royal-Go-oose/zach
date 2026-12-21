@@ -1,0 +1,11 @@
+build*/
+.idea/
+.vscode/
+cmake-build-*/
+*.bin
+*.tmp
+*.exe
+*.o
+*.a
+Testing/
+compile_commands.json
