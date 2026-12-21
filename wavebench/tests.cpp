@@ -103,3 +103,141 @@ TEST(initial_frame) {
     CHECK(same(b.field(), serial(c, 0)));
     CHECK(b.steps_done() == 0);
 }
+
+TEST(control_run) {
+    auto c = setup(12, 9);
+    bench b(c);
+    for (double expected : {0.09321012448061647, 0.08200267316220067}) {
+        b.run(1);
+        const auto a = b.field();
+        CHECK(std::abs(a[4 * 12 + 5] - expected) < 2e-15);
+        CHECK(a[4 * 12] == 0);
+    }
+}
+TEST(serial_50) {
+    auto c = setup();
+    c.threads = 1;
+    bench b(c);
+    b.run(50);
+    CHECK(same(b.field(), serial(c, 50)));
+}
+TEST(parallel_200) {
+    auto c = setup(256, 256);
+    auto golden = serial(c, 200);
+    for (int n : {2, 4, 7}) {
+        c.threads = n;
+        bench b(c);
+        b.run(200);
+        CHECK(same(b.field(), golden));
+    }
+}
+TEST(two_layers) {
+    auto c = setup();
+    c.initial_prev = [](double x, double y) { return 0.6 * sine(x, y); };
+    bench b(c);
+    b.run(3);
+    CHECK(same(b.field(), serial(c, 3)));
+    CHECK(!same(b.field(), serial(setup(), 3)));
+}
+TEST(damping_difference) {
+    auto c = setup();
+    c.gamma = 0.1;
+    bench b(c);
+    b.run(1);
+    CHECK(same(b.field(), serial(setup(), 1)));
+    b.run(1);
+    CHECK(same(b.field(), serial(c, 2)));
+    CHECK(!same(b.field(), serial(setup(), 2)));
+}
+TEST(fixed_edge) {
+    auto c = setup(9, 9);
+    c.initial = [](double x, double y) { return x < 0.2 && y == 0.5 ? 1. : 0.; };
+    bench b(c);
+    CHECK(b.field()[36] == 0);
+    b.run(1);
+    CHECK(b.field()[36] == 0);
+    CHECK(b.field()[38] == 0.25);
+}
+TEST(mirror_edge) {
+    auto c = setup(9, 9);
+    c.boundary = edge::mirror;
+    c.initial = [](double x, double y) { return x == 0.125 && y == 0.5 ? 1. : 0.; };
+    bench b(c);
+    b.run(1);
+    CHECK(b.field()[36] == 0.5);
+    b.run(5);
+    auto a = b.field();
+    CHECK(same(a, serial(c, 6)));
+    for (int i = 0; i < 9; ++i)
+        CHECK(a[3 * 9 + i] == a[5 * 9 + i]);
+}
+TEST(periodic_edge) {
+    auto c = setup(8, 8);
+    c.boundary = edge::periodic;
+    c.initial = [](double x, double y) { return x == 0.875 && y == 0.5 ? 1. : 0.; };
+    bench b(c);
+    b.run(1);
+    CHECK(b.field()[32] == 0.25);
+    CHECK(same(b.field(), serial(c, 1)));
+}
+TEST(symmetry) {
+    auto c = setup(65, 49);
+    bench b(c);
+    b.run(100);
+    auto u = b.field();
+    for (int y = 0; y < 49; ++y)
+        for (int x = 0; x < 65; ++x) {
+            CHECK(std::abs(u[65 * y + x] - u[65 * y + 64 - x]) <= 1e-12);
+            CHECK(std::abs(u[65 * y + x] - u[65 * (48 - y) + x]) <= 1e-12);
+        }
+}
+TEST(standing_wave_order) {
+    auto l2 = [](int n) {
+        auto c = setup(n + 1, n + 1);
+        double omega = pi * std::sqrt(2.);
+        c.initial_prev = [=](double x, double y) {
+            return sine(x, y) * std::cos(omega * c.rho / n);
+        };
+        bench b(c);
+        b.run(n);
+        auto a = b.field();
+        double sum = 0;
+        for (int y = 1; y < n; ++y)
+            for (int x = 1; x < n; ++x) {
+                double exact = sine(double(x) / n, double(y) / n) * std::cos(omega * 0.5);
+                double diff = a[y * (n + 1) + x] - exact;
+                sum += diff * diff;
+            }
+        return std::sqrt(sum) / n;
+    };
+    auto ratio = l2(32) / l2(64);
+    std::cout << "L2 ratio " << ratio << '\n';
+    CHECK(ratio > 3.9 && ratio < 4.1);
+}
+TEST(energy_1000) {
+    // Orthogonal degenerate modes in quadrature. Their squared amplitudes sum to one.
+    auto c = setup(65, 65);
+    auto p = [](double x, double y) { return std::sin(pi * x) * std::sin(2 * pi * y); };
+    auto q = [](double x, double y) { return std::sin(2 * pi * x) * std::sin(pi * y); };
+    double theta = std::acos(1 + c.rho * c.rho * (std::cos(pi / 64) + std::cos(2 * pi / 64) - 2));
+    c.initial = p;
+    c.initial_prev = [=](double x, double y) {
+        return p(x, y) * std::cos(theta) - q(x, y) * std::sin(theta);
+    };
+    bench b(c);
+    double e0 = b.energy();
+    CHECK(e0 > 0);
+    double max_delta = 0;
+    for (int i = 0; i < 10; ++i) {
+        b.run(100);
+        max_delta = std::max(max_delta, std::abs(b.energy() / e0 - 1));
+    }
+    std::cout << "quadrature max " << max_delta << '\n';
+    CHECK(max_delta <= 1e-6);
+    auto generic = setup(65, 65);
+    bench a(generic);
+    auto initial = a.energy();
+    a.run(1000);
+    std::cout << "standing drift " << std::abs(a.energy() / initial - 1) << '\n';
+    CHECK(same(a.field(), serial(generic, 1000)));
+}
