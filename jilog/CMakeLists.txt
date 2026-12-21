@@ -1,1 +1,1 @@
-course_module(jilog node.cpp)
+course_module(jilog node.cpp reader.cpp)
