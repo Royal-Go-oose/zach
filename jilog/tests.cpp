@@ -249,3 +249,68 @@ TEST(control_chars) {
 TEST(canonical_numbers) {
     CHECK(dump("[25,25.0,2.5e+1]") == "[25,25.0,25.0]");
 }
+
+TEST(byte_oracle) {
+    struct pair {
+        const char* in;
+        const char* out;
+    };
+    const pair examples[] = {{R"("\u0041")", "\x22\x41\x22"},
+                             {R"("\u00e9")", "\x22\xc3\xa9\x22"},
+                             {R"("\u0416")", "\x22\xd0\x96\x22"},
+                             {R"("\u20ac")", "\x22\xe2\x82\xac\x22"},
+                             {R"("\uD83D\uDE00")", "\x22\xf0\x9f\x98\x80\x22"},
+                             {R"("\uD800\uDC00")", "\x22\xf0\x90\x80\x80\x22"},
+                             {R"("\uDBFF\uDFFF")", "\x22\xf4\x8f\xbf\xbf\x22"},
+                             {R"("\u0009")", "\x22\x5c\x74\x22"},
+                             {R"("\u0000")", "\x22\x5c\x75\x30\x30\x30\x30\x22"},
+                             {R"("\u000F")", "\x22\x5c\x75\x30\x30\x30\x66\x22"},
+                             {R"("\u002F")", "\x22\x2f\x22"},
+                             {R"("\u0022")", "\x22\x5c\x22\x22"}};
+    for (auto [in, out] : examples)
+        CHECK(dump(in) == out);
+    struct failure {
+        const char* in;
+        std::size_t row, col;
+    };
+    const failure errors[] = {{"\"\xc0\x80\"", 1, 2},     {"\"\xed\xa0\x80\"", 1, 2},
+                              {"\"\xe0\x80\x80\"", 1, 2}, {"\"\xf4\x90\x80\x80\"", 1, 2},
+                              {"\"\x80\"", 1, 2},         {"\"\xc3\xa9\xff\"", 1, 3},
+                              {"\"\n\"", 1, 2},           {"\n\t\"\xc3\"", 2, 3},
+                              {"//\xf0\x90", 1, 3},       {"[\"\xe2\x82\xac\" ?]", 1, 6}};
+    for (auto [in, row, col] : errors)
+        bad(in, row, col);
+}
+TEST(mutations_10000) {
+    std::mt19937 rng(31);
+    unsigned accepted = 0, rejected = 0;
+    for (int k = 0; k < 10000; ++k) {
+        std::string in = kd1;
+        auto at = rng() % in.size();
+        switch (k % 4) {
+        case 0:
+            in.erase(at, 1);
+            break;
+        case 1:
+            in.insert(at, 1, char(rng() % 256));
+            break;
+        case 2:
+            in.insert(at, in.substr(at, 1 + rng() % 17));
+            break;
+        default:
+            in.resize(at);
+            break;
+        }
+        node n;
+        try {
+            n = parse(in);
+        } catch (const syntax_error& e) {
+            ++rejected;
+            CHECK(e.where.line > 0 && e.where.column > 0);
+            continue;
+        }
+        ++accepted;
+        CHECK(parse(writer{}.dump(n)) == n);
+    }
+    CHECK(accepted > 0 && rejected > 0 && accepted + rejected == 10000);
+}

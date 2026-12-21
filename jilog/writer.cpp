@@ -30,7 +30,7 @@ void real(std::string& out, double x) {
         out.append(point - digits.size(), '0');
         out += ".0";
     } else {
-        digits.insert(point, ".");
+        digits.insert(point, 1, '.');
         out += digits;
     }
 }
