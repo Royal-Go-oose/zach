@@ -412,3 +412,31 @@ TEST(stress) {
     CHECK(std::all_of(a.begin(), a.end(), [](double x) { return std::isfinite(x); }));
     CHECK(std::abs(a[256 * 512 + 256]) > 1e-10);
 }
+
+// Energy at a half step for the undamped fixed-edge stencil.
+static long double discrete_energy(const field_t& a, const field_t& b, const config& c) {
+    long double sum = 0;
+    for (std::size_t k = 0; k < a.size(); ++k) {
+        long double v = (a[k] - b[k]) / c.rho;
+        sum += v * v;
+        if (k % c.grid_w != 0)
+            sum += (a[k] - a[k - 1]) * (b[k] - b[k - 1]);
+        if (k >= c.grid_w)
+            sum += (a[k] - a[k - c.grid_w]) * (b[k] - b[k - c.grid_w]);
+    }
+    return sum / 2;
+}
+TEST(discrete_invariant) {
+    auto c = setup(65, 65);
+    bench b(c);
+    auto a = b.field();
+    auto e0 = discrete_energy(a, a, c);
+    CHECK(e0 > 0);
+    b.run(999);
+    auto before = b.field();
+    b.run(1);
+    auto e1 = discrete_energy(b.field(), before, c);
+    auto drift = std::abs(e1 / e0 - 1);
+    std::cout << "half-step drift " << drift << '\n';
+    CHECK(drift < 1e-12L);
+}
