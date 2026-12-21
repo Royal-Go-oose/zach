@@ -1,5 +1,7 @@
 #include "check.hpp"
 #include "jilog.hpp"
+#include <bit>
+#include <cmath>
 #include <sstream>
 using namespace jilog;
 
@@ -313,4 +315,37 @@ TEST(mutations_10000) {
         CHECK(parse(writer{}.dump(n)) == n);
     }
     CHECK(accepted > 0 && rejected > 0 && accepted + rejected == 10000);
+}
+
+TEST(mixed_depth_coordinates) {
+    auto r = reader({2});
+    CHECK(r.parse(R"({"a":[1]})")["a"][0] == node(1));
+    auto e = THROWS(syntax_error, r.parse("{\"a\": [\n\t{}]}"));
+    CHECK(e.where == position{2, 2});
+}
+TEST(escaped_duplicate_keys) {
+    auto s = R"({"a":1,"\u0061":2,"A":3})";
+    auto n = parse(s);
+    CHECK(n.size() == 2);
+    CHECK(n["a"].as_integer() == 1);
+    CHECK(writer{}.dump(n) == R"({"a":1,"A":3})");
+}
+TEST(stream_ownership) {
+    std::string source = R"({"meta":"value//x"})";
+    auto n = parse(source);
+    source.assign(source.size(), '!');
+    CHECK(n["meta"].as_text() == "value//x");
+    CHECK(dump("// header\r\ntrue//tail") == "true");
+}
+TEST(decimal_roundtrip) {
+    std::mt19937_64 rng(2026);
+    for (int i = 0; i < 2000; ++i) {
+        auto x = std::bit_cast<double>(rng());
+        if (!std::isfinite(x) || std::abs(x) < 2.2e-308)
+            continue;
+        auto out = writer{}.dump(node(x));
+        CHECK(out.find('.') != out.npos);
+        CHECK(out.find_first_of("eE") == out.npos);
+        CHECK(parse(out).as_real() == x);
+    }
 }
